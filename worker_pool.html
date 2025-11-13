@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <title>Web Worker Pool Simulation</title>
+    <style>
+        body { font-family: sans-serif; background: #2d2d2d; color: #f0f0f0; padding: 20px; }
+        .container { max-width: 800px; margin: auto; }
+        h1 { text-align: center; color: #50fa7b; }
+        #log { height: 400px; background: #21222c; border: 1px solid #44475a; padding: 10px; overflow-y: scroll; white-space: pre-wrap; margin-bottom: 10px; }
+        button { width: 100%; padding: 12px; font-size: 1.1em; background: #0e639c; color: white; border: none; border-radius: 5px; cursor: pointer; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h1>Job Queue with Web Workers</h1>
+    <button onclick="addJobs()">Add 10 Heavy Jobs to Queue</button>
+    <div id="log"></div>
+</div>
+
+<script>
+    const logDiv = document.getElementById('log');
+
+    // --- The code for our background worker thread ---
+    const workerScript = `
+        self.onmessage = function(e) {
+            const { jobId, number } = e.data;
+            // Simulate a heavy, blocking task
+            let result = 0;
+            for (let i = 0; i < number * 100000000; i++) {
+                result += Math.sqrt(i);
+            }
+            // Send the result back to the main thread
+            self.postMessage({ jobId, result: "Done" });
+        };
+    `;
+
+    class WorkerPool {
+        constructor(numWorkers) {
+            this.numWorkers = numWorkers;
+            this.workers = [];
+            this.workerStatus = []; // 0 for idle, 1 for busy
+            this.jobQueue = [];
+
+            const blob = new Blob([workerScript], { type: 'application/javascript' });
+            const workerUrl = URL.createObjectURL(blob);
+
+            for (let i = 0; i < numWorkers; i++) {
+                const worker = new Worker(workerUrl);
+                worker.onmessage = (e) => this.onWorkerComplete(i, e.data);
+                this.workers.push(worker);
+                this.workerStatus.push(0);
+            }
+        }
+
+        addJob(data) {
+            const idleWorkerIndex = this.workerStatus.indexOf(0);
+            if (idleWorkerIndex !== -1) {
+                this.runJob(idleWorkerIndex, data);
+            } else {
+                this.jobQueue.push(data);
+                log(`Worker pool is busy. Queued Job #${data.jobId}.`);
+            }
+        }
+
+        runJob(workerIndex, data) {
+            this.workerStatus[workerIndex] = 1; // Mark as busy
+            this.workers[workerIndex].postMessage(data);
+            log(`Worker #${workerIndex + 1} started Job #${data.jobId}.`);
+        }
+        
+        onWorkerComplete(workerIndex, result) {
+            log(`Worker #${workerIndex + 1} finished Job #${result.jobId}.`);
+            this.workerStatus[workerIndex] = 0; // Mark as idle
+
+            // Check if there are more jobs in the queue
+            if (this.jobQueue.length > 0) {
+                const nextJob = this.jobQueue.shift();
+                this.runJob(workerIndex, nextJob);
+            }
+        }
+    }
+
+    function log(message) {
+        logDiv.innerHTML += message + '\n';
+        logDiv.scrollTop = logDiv.scrollHeight;
+    }
+
+    const pool = new WorkerPool(4); // Create a pool of 4 workers
+    log(`Worker pool with 4 workers created.`);
+    
+    let jobCounter = 1;
+    function addJobs() {
+        log(`--- Adding 10 jobs ---`);
+        for(let i = 0; i < 10; i++) {
+            const jobData = {
+                jobId: jobCounter++,
+                number: Math.floor(Math.random() * 10) + 5 // Random complexity
+            };
+            pool.addJob(jobData);
+        }
+    }
+</script>
+
+</body>
+</html>
